@@ -1,5 +1,7 @@
-streamlit
+streamlit==1.28.0
 yfinance
-	• pandas
-	• numpy
-	• ta
+pandas
+numpy
+ta
+rich==13.7.0
+markdown-it-py==3.0.0
