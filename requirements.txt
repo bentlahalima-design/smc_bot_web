@@ -1,5 +1,5 @@
 streamlit
 yfinance
-	• pandas
-	• numpy
-	• ta
+pandas
+numpy
+ta
