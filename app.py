@@ -49,7 +49,7 @@ st.markdown("""
 # ==========================================
 # 2. Memory
 # ==========================================
-MEMORY_FILE = "trade_memory.json"
+MEMORY_FILE = "trade_memory_web.json"
 def save_memory(trade):
     with open(MEMORY_FILE, "w") as f:
         json.dump({"trade": trade}, f)
@@ -68,9 +68,9 @@ if 'active_trade' not in st.session_state:
     st.session_state.active_trade = memory['trade']
 
 # ==========================================
-# 3. Settings & Data Fetching
+# 3. Settings
 # ==========================================
-st.sidebar.title("⚙️ SMC Pro Gold 2.0")
+st.sidebar.title("⚙️ SMC Pro Gold 2.0 (Web)")
 timeframe = st.sidebar.selectbox("الفريم", ["5m", "15m", "1h"], index=0)
 mode = st.sidebar.radio("الاستراتيجية:", ["5 Trades/Day (سريع)", "Sniper Mode (قناص)"], index=0)
 
@@ -81,14 +81,13 @@ if st.sidebar.button("🔄 مسح الصفقة الحالية", use_container_wi
 
 @st.cache_data(ttl=60)
 def get_data(ticker, interval):
-    # جلب داتا الدهب من yfinance
     data = yf.download(tickers=ticker, period="30d", interval=interval, progress=False)
     if isinstance(data.columns, pd.MultiIndex):
         data.columns = data.columns.get_level_values(0)
     return data.dropna()
 
 # ==========================================
-# 4. Logic & Execution
+# 4. Logic
 # ==========================================
 col1, col2, col3 = st.columns([1, 2, 1])
 
@@ -96,16 +95,14 @@ with col2:
     if st.button(f"🚀 فحص السوق الآن (Scan XAUUSD)", use_container_width=True):
         with st.spinner('جاري تحليل السيولة والهيكل...'):
             try:
-                # جلب الداتا من yfinance
                 df = get_data("GC=F", timeframe)
                 live_price = float(df['Close'].iloc[-1])
                 
                 if st.session_state.active_trade is not None:
                     trade = st.session_state.active_trade
-                    if (trade['type'] == 'BUY' and (live_price <= trade['sl'] or live_price >= trade['tp1'])) or \
-                       (trade['type'] == 'SELL' and (live_price >= trade['sl'] or live_price <= trade['tp1'])):
-                        st.session_state.active_trade = None
-                        save_memory(st.session_state.active_trade)
+                    # Note: For web, we just clear it after some time or manual clear since we don't have live price to check SL/TP hits accurately.
+                    # Keeping it simple: user clears it manually or after a while.
+                    pass
                 
                 if st.session_state.active_trade is None:
                     df['EMA200'] = ta.trend.ema_indicator(df['Close'], window=200)
@@ -122,8 +119,8 @@ with col2:
                     ob_bear = (prev['Close'] > prev['Open']) and (last['Close'] < last['Open']) and (last['Close'] < prev['Low'])
                     
                     required_score = 50 if "5 Trades" in mode else 70
-                    max_sl_dist = 30.0 # 300 pips
-                    min_dist = 10.0 # 100 pips
+                    max_sl_dist = 30.0 
+                    min_dist = 10.0 
 
                     trend_buy = (last['EMA50'] > last['EMA200']) and (last['Close'] > last['EMA50']) and (last['RSI'] > 50)
                     trend_sell = (last['EMA50'] < last['EMA200']) and (last['Close'] < last['EMA50']) and (last['RSI'] < 50)
@@ -158,7 +155,11 @@ with col2:
                             tp3_candidates = [h for h in past_highs if h >= tp2 + 5.0]
                             tp3 = tp3_candidates[0] if len(tp3_candidates) > 0 else tp2 + 5.0
 
-                            st.session_state.active_trade = {'type': 'BUY', 'score': min(score, 99), 'entry': live_price, 'sl': sl, 'tp1': tp1, 'tp2': tp2, 'tp3': tp3, 'time': datetime.now().strftime("%H:%M"), 'fib': in_fib_buy_zone}
+                            st.session_state.active_trade = {
+                                'type': 'BUY', 'score': min(score, 99), 'entry': live_price, 
+                                'sl_dist': abs(live_price - sl), 'tp1_dist': abs(tp1 - live_price), 'tp2_dist': abs(tp2 - live_price), 'tp3_dist': abs(tp3 - live_price), 
+                                'time': datetime.now().strftime("%H:%M"), 'fib': in_fib_buy_zone
+                            }
                             save_memory(st.session_state.active_trade)
                             
                     elif trend_sell:
@@ -180,7 +181,11 @@ with col2:
                             tp3_candidates = [l for l in past_lows if l <= tp2 - 5.0]
                             tp3 = tp3_candidates[0] if len(tp3_candidates) > 0 else tp2 - 5.0
 
-                            st.session_state.active_trade = {'type': 'SELL', 'score': min(score, 99), 'entry': live_price, 'sl': sl, 'tp1': tp1, 'tp2': tp2, 'tp3': tp3, 'time': datetime.now().strftime("%H:%M"), 'fib': in_fib_sell_zone}
+                            st.session_state.active_trade = {
+                                'type': 'SELL', 'score': min(score, 99), 'entry': live_price, 
+                                'sl_dist': abs(sl - live_price), 'tp1_dist': abs(live_price - tp1), 'tp2_dist': abs(live_price - tp2), 'tp3_dist': abs(live_price - tp3), 
+                                'time': datetime.now().strftime("%H:%M"), 'fib': in_fib_sell_zone
+                            }
                             save_memory(st.session_state.active_trade)
 
                 if st.session_state.active_trade is not None:
@@ -193,6 +198,12 @@ with col2:
                     conf_color = "#FF0000" if t['score'] < 50 else "#008000"
                     fib_html = '<div class="fib-badge">✨ Fibonacci Zone Active (+15%)</div>' if t.get('fib') else ''
                     
+                    # تحويل المسافات إلى نقاط (1 دولار فالدهب = 10 نقاط)
+                    sl_pips = int(t['sl_dist'] * 10)
+                    tp1_pips = int(t['tp1_dist'] * 10)
+                    tp2_pips = int(t['tp2_dist'] * 10)
+                    tp3_pips = int(t['tp3_dist'] * 10)
+
                     html = f"""<div class="glass-card">
 <div style="display:flex; justify-content:space-between; color:#666; font-size:14px; margin-bottom:10px; font-weight:bold;">
 <span>👑 SMC PRO GOLD 2.0 ({t['time']})</span>
@@ -202,15 +213,35 @@ with col2:
 <h1 class="{sig_class}">{icon}</h1>
 <div class="progress-container"><div class="progress-bar" style="width: {t['score']}%; background: {conf_color};"></div></div>
 <div style="text-align:right; color:{conf_color}; font-weight:900; font-size:20px;">{t['score']}% Confidence</div>
+
+<div style="background-color:#fff3cd; color:#856404; padding:10px; border-radius:10px; margin-top:15px; font-size:14px; font-weight:bold;">
+⚠️ قم بتطبيق هذه المسافات على السعر الحالي في MT5
+</div>
+
 <div class="info-grid">
-<div class="info-item" style="grid-column: span 2; border-left-color: #000000;"><div class="info-title">Entry Price (Locked)</div><div class="info-value val-black">${t['entry']:.2f}</div></div>
-<div class="info-item" style="border-left-color: #FF0000;"><div class="info-title">🔴 Stop Loss</div><div class="info-value val-red">${t['sl']:.2f}</div></div>
-<div class="info-item" style="border-left-color: #0056b3;"><div class="info-title">💰 Target 1</div><div class="info-value val-blue">${t['tp1']:.2f}</div></div>
-<div class="info-item" style="border-left-color: #0056b3;"><div class="info-title">💰 Target 2</div><div class="info-value val-blue">${t['tp2']:.2f}</div></div>
-<div class="info-item" style="border-left-color: #0056b3;"><div class="info-title">💰 Target 3</div><div class="info-value val-blue">${t['tp3']:.2f}</div></div>
+<div class="info-item" style="grid-column: span 2; border-left-color: #000000;">
+<div class="info-title">Direction / الاتجاه</div>
+<div class="info-value val-black">{t['type']} at Market</div>
+</div>
+<div class="info-item" style="border-left-color: #FF0000;">
+<div class="info-title">🔴 Stop Loss Distance</div>
+<div class="info-value val-red">{sl_pips} Pips</div>
+</div>
+<div class="info-item" style="border-left-color: #0056b3;">
+<div class="info-title">💰 Target 1 Distance</div>
+<div class="info-value val-blue">{tp1_pips} Pips</div>
+</div>
+<div class="info-item" style="border-left-color: #0056b3;">
+<div class="info-title">💰 Target 2 Distance</div>
+<div class="info-value val-blue">{tp2_pips} Pips</div>
+</div>
+<div class="info-item" style="border-left-color: #0056b3;">
+<div class="info-title">💰 Target 3 Distance</div>
+<div class="info-value val-blue">{tp3_pips} Pips</div>
+</div>
 </div>
 <div style="margin-top:20px; font-size:14px; color:#555; border-top:1px solid #ddd; padding-top:15px; display:flex; justify-content:space-between; font-weight:bold;">
-<span>Current Price: <b style="color:#000;">${live_price:.2f}</b></span><span>Mode: <b style="color:#D35400;">{mode}</b></span>
+<span>Web Price (Delayed): <b style="color:#000;">${live_price:.2f}</b></span><span>Mode: <b style="color:#D35400;">{mode}</b></span>
 </div></div>"""
                     st.markdown(html, unsafe_allow_html=True)
                 else:
